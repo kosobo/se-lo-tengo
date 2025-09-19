@@ -1,53 +1,89 @@
-# To learn more about how to use Nix to configure your environment
-# see: https://developers.google.com/idx/guides/customize-idx-env
+const SmarterElection = artifacts.require("./SmarterElection.sol");
+const truffleAssert = require('truffle-assertions');
+
+contract("SmarterElection", function (accounts) {
+  let contract;
+  const contractOwner = accounts[0];
+  const anotherUser = accounts[1];
+
+  beforeEach(async () => {
+    contract = await SmarterElection.new();
+  });
+
+  // ... other tests
+
+  it("should allow only the owner to add a candidate", async () => {
+    // This transaction should succeed because it's called by the contract owner.
+    await contract.addCandidate("Candidate A", { from: contractOwner });
+
+    // This transaction should fail because it's not called by the contract owner.
+    // We use truffle-assertions to check for the revert.
+    await truffleAssert.reverts(
+      contract.addCandidate("Candidate B", { from: anotherUser }),
+      "Ownable: caller is not the owner"
+    );
+  });
+});
+# Para aprender más sobre cómo usar Nix para configurar tu entorno
+# visita: https://developers.google.com/idx/guides/customize-idx-env
 { pkgs, ... }: {
-  # Which nixpkgs channel to use.
-  channel = "stable-24.05"; # or "unstable"
-  # Use https://search.nixos.org/packages to find packages
+  channel = "stable-24.05";
+
   packages = [
-    # pkgs.go
-    # pkgs.python311
-    # pkgs.python311Packages.pip
-    # pkgs.nodejs_20
-    # pkgs.nodePackages.nodemon
+    pkgs.nodejs_20
+    pkgs.nodePackages.npm
+    pkgs.nodePackages.nodemon
+    pkgs.postgresql
   ];
-  # Sets environment variables in the workspace
-  env = {};
+
+  env = {
+    POSTGRES_USER = "postgres";
+    POSTGRES_DB = "laborum";
+    POSTGRES_PASSWORD = "SENA2025";
+    PGDATA = "/home/user/.local/share/postgres";
+  };
+
   idx = {
-    # Search for the extensions you want on https://open-vsx.org/ and use "publisher.id"
     extensions = [
-      # "vscodevim.vim"
       "google.gemini-cli-vscode-ide-companion"
+      "dbaeumer.vscode-eslint"
     ];
-    # Enable previews
+
+    # Abre estos archivos al iniciar el espacio de trabajo.
+    openFiles = ["server.js", ".idx/dev.nix", "database.sql"];
+
     previews = {
       enable = true;
       previews = {
-        # web = {
-        #   # Example: run "npm run dev" with PORT set to IDX's defined port for previews,
-        #   # and show it in IDX's web preview panel
-        #   command = ["npm" "run" "dev"];
-        #   manager = "web";
-        #   env = {
-        #     # Environment variables to set for your server
-        #     PORT = "$PORT";
-        #   };
-        # };
+        web = {
+          command = ["nodemon" "server.js"];
+          manager = "web";
+        };
       };
     };
-    # Workspace lifecycle hooks
+
     workspace = {
-      # Runs when a workspace is first created
       onCreate = {
-        # Example: install JS dependencies from NPM
-        # npm-install = "npm install";
-        # Open editors for the following files by default, if they exist:
-        default.openFiles = [ ".idx/dev.nix" "README.md" ];
+        npm-install = "npm install";
       };
-      # Runs when the workspace is (re)started
+
+      # Script robusto para reconstruir la base de datos en cada inicio.
       onStart = {
-        # Example: start a background task to watch and re-build backend code
-        # watch-backend = "npm run watch-backend";
+        init-db = ''
+          # Iniciar PostgreSQL si no se está ejecutando.
+          if ! pg_isready -q; then
+            initdb -D "$PGDATA" || true # Solo inicializa si el directorio está vacío.
+            pg_ctl -D "$PGDATA" -l "$PGDATA/logfile" start
+            sleep 2 # Dar tiempo al servidor para que arranque.
+          fi
+
+          # Recrear la base de datos para asegurar un estado limpio.
+          dropdb --if-exists "$POSTGRES_DB"
+          createdb "$POSTGRES_DB"
+          
+          # Ejecutar el script de inicialización para crear el nuevo esquema y las tablas.
+          npm run db:init
+        '';
       };
     };
   };
